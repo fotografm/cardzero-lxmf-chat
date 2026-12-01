@@ -1,4 +1,4 @@
-/* textsize.js — per-page size control for the ct168 web pages.
+/* textsize.js — per-page size control for the web pages.
  *
  * Brave/Chrome keep ONE zoom level per host and ignore the port, so zooming
  * :8085 also zooms :80, :8090 ... on the same IP. This adds a small

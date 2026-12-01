@@ -1,36 +1,26 @@
 #!/usr/bin/env python3
 """
-cardzero copy of lxmf-webchat-app (from ct155-lxmf): DISPLAY_NAME cardputer.
-HTTP 8082 + WS 8083 listen on all interfaces (LAN). rnsd owns the Cap LoRa-1262
-(SX126xInterface). Noise-floor polling is off (NOISE_POLL).
+rns-web.py — Reticulum/LXMF chat service for cardzero (M5Stack CardputerZero).
 
-rns-web.py — Reticulum/LXMF web bridge for Raspberry Pi Zero 2W
+Serves a browser UI with live RNS announces, LXMF chats and a Ping button.
+Runs alongside rnsd (the shared instance that owns the Cap LoRa-1262 via
+SX126xInterface). The LCD app (cz-chat.py) uses the same WebSocket.
 
-Serves a browser UI showing live RNS announces and LXMF messages.
-Runs headless alongside rnsd. No display required.
-
-Ports:
+Ports (all interfaces — no login, trusted LAN only):
     8082  HTTP  — serves rns-index.html
     8083  WS    — pushes live JSON events, receives commands
-    8084  HTTP  — combined iframe page (RNS left, SDR right)
-    8085  WS    — terminal (shell command execution)
+    POST :8082/clear-announces — forget all announces
 
-Dependencies (install in venv):
-    rns==1.1.3  LXMF==0.9.3  websockets peewee<4.0.0  msgpack==1.1.2
+Dependencies: ~/rns-venv (see requirements.txt): rns, lxmf, websockets, msgpack.
+Noise-floor polling is off (NOISE_POLL): SX126xInterface reports no noise floor.
 
-Usage:
-    source ~/rns-web-venv/bin/activate
-    python3 rns-web.py
+Descends from lxmf-webchat-app (MIT).
 """
 
 import asyncio
 import json
 import logging
 import os
-import pty
-import fcntl
-import struct
-import termios
 import sqlite3
 import time
 import threading
@@ -57,9 +47,6 @@ STORAGE_PATH      = str(BASE_DIR / "lxmf-storage")
 DISPLAY_NAME      = "cardputer"
 HTTP_PORT         = 8082
 WS_PORT           = 8083
-COMBINED_PORT     = 8084
-TERMINAL_PORT     = 8085
-TERM_PAGE_PORT    = 8087
 ANNOUNCE_INTERVAL = 900             # seconds — 15 minutes
 
 # ── Globals ───────────────────────────────────────────────────────────────────
@@ -813,187 +800,6 @@ async def http_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWrite
     finally:
         writer.close()
 
-# ── Combined page HTTP handler ────────────────────────────────────────────────
-
-COMBINED_HTML = b"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RNS + SDR</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-html, body { background: #0a0a0a; width: 100%; height: 100%; overflow: hidden; font-family: monospace; }
-#container { display: flex; width: 100%; height: 100vh; flex-direction: row; }
-#left-col { width: 55%; min-width: 520px; flex-shrink: 0; display: flex; flex-direction: column; height: 100%; }
-#sdr-frame { border: none; width: 100%; flex-shrink: 0; height: 40%; }
-#left-divider { height: 4px; background: #222233; cursor: row-resize; flex-shrink: 0; }
-#map-frame { border: none; width: 100%; flex: 1; min-height: 0; }
-#divider { width: 4px; background: #222233; cursor: col-resize; flex-shrink: 0; }
-#right-col { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; }
-#rns-frame { border: none; flex: 1; min-height: 0; width: 100%; }
-#noise-panel { height: 130px; flex-shrink: 0; background: #0a0a0a; border-top: 2px solid #222233; display: flex; flex-direction: column; }
-#noise-titlebar { display: flex; align-items: center; justify-content: space-between; padding: 3px 10px; background: #0d0d0d; border-bottom: 1px solid #1a1a1a; flex-shrink: 0; }
-#noise-titlebar .noise-label { font-size: 10px; color: #aaaadd; text-transform: uppercase; letter-spacing: 0.06em; }
-#noise-reading { font-size: 13px; color: #66dd66; font-weight: bold; letter-spacing: 1px; }
-#noise-chart-container { flex: 1; min-height: 0; padding: 2px 4px; }
-#noiseChart { width: 100% !important; height: 100% !important; display: block; }
-</style>
-</head>
-<body>
-<div id="container">
-  <div id="left-col">
-    <iframe id="sdr-frame" src="" title="SDR"></iframe>
-    <div id="left-divider"></div>
-    <iframe id="map-frame" src="" title="Node Map"></iframe>
-  </div>
-  <div id="divider"></div>
-  <div id="right-col">
-    <iframe id="rns-frame" src="" title="RNS Live"></iframe>
-    <div id="noise-panel">
-      <div id="noise-titlebar">
-        <span class="noise-label">RNode Noise Floor &mdash; 5 min</span>
-        <span id="noise-reading">-- dBm</span>
-      </div>
-      <div id="noise-chart-container">
-        <canvas id="noiseChart"></canvas>
-      </div>
-    </div>
-  </div>
-</div>
-<script>
-'use strict';
-var wsHost = window.location.hostname;
-var baseUrl = 'http://' + wsHost;
-
-document.getElementById('sdr-frame').src = baseUrl + ':8080';
-document.getElementById('map-frame').src = baseUrl + ':8086';
-document.getElementById('rns-frame').src = baseUrl + ':8082';
-
-var MAX_POINTS = 300;
-var labels    = [];
-var noiseData = [];
-for (var i = 0; i < MAX_POINTS; i++) { labels.push(''); noiseData.push(null); }
-
-var chart = null;
-requestAnimationFrame(function() {
-    chart = new Chart(document.getElementById('noiseChart').getContext('2d'), {
-        type: 'line',
-        data: { labels: labels, datasets: [
-            { label: 'Noise Fl.', data: noiseData,
-              borderColor: '#66dd66', borderWidth: 1.5,
-              pointRadius: 0, tension: 0.2, fill: false, spanGaps: true },
-        ]},
-        options: {
-            animation: false, responsive: true, maintainAspectRatio: false,
-            plugins: { legend: { display: false }, tooltip: { enabled: false } },
-            scales: {
-                x: { display: false },
-                y: { min: -120, max: -80,
-                    ticks: { color: '#aaaadd', font: { size: 9, family: 'monospace' },
-                             stepSize: 10, callback: function(v) { return v + ' dBm'; } },
-                    grid: { color: '#1a1a2a' },
-                    border: { color: '#2a2a5a' } },
-            },
-        },
-    });
-});
-
-var noiseWs;
-function connectNoise() {
-    noiseWs = new WebSocket('ws://' + wsHost + ':8083');
-    noiseWs.onclose = function() { setTimeout(connectNoise, 3000); };
-    noiseWs.onmessage = function(e) {
-        var msg; try { msg = JSON.parse(e.data); } catch(ex) { return; }
-        if (msg.type !== 'noise_sample') return;
-        noiseData.shift(); noiseData.push(msg.noise_db);
-        labels.shift(); labels.push('');
-        if (chart) chart.update('none');
-        document.getElementById('noise-reading').textContent =
-            msg.noise_db !== null ? msg.noise_db + ' dBm' : '-- dBm';
-    };
-}
-connectNoise();
-
-// Vertical divider drag
-var divider   = document.getElementById('divider');
-var leftCol   = document.getElementById('left-col');
-var rightCol  = document.getElementById('right-col');
-var sdrFrame  = document.getElementById('sdr-frame');
-var rnsFrame  = document.getElementById('rns-frame');
-var mapFrame  = document.getElementById('map-frame');
-var container = document.getElementById('container');
-var dragging  = false;
-divider.addEventListener('mousedown', function(e) {
-    dragging = true;
-    sdrFrame.style.pointerEvents = 'none';
-    rnsFrame.style.pointerEvents = 'none';
-    mapFrame.style.pointerEvents = 'none';
-    e.preventDefault();
-});
-document.addEventListener('mousemove', function(e) {
-    if (!dragging) return;
-    var rect = container.getBoundingClientRect();
-    var pct  = Math.min(80, Math.max(30, ((e.clientX - rect.left) / rect.width) * 100));
-    leftCol.style.width   = pct + '%';
-    rightCol.style.flex   = 'none';
-    rightCol.style.width  = (100 - pct) + '%';
-});
-document.addEventListener('mouseup', function() {
-    if (!dragging) return;
-    dragging = false;
-    sdrFrame.style.pointerEvents = '';
-    rnsFrame.style.pointerEvents = '';
-    mapFrame.style.pointerEvents = '';
-});
-
-// Horizontal divider drag (SDR / map)
-var leftDivider  = document.getElementById('left-divider');
-var leftDragging = false;
-leftDivider.addEventListener('mousedown', function(e) {
-    leftDragging = true;
-    sdrFrame.style.pointerEvents = 'none';
-    mapFrame.style.pointerEvents = 'none';
-    e.preventDefault();
-});
-document.addEventListener('mousemove', function(e) {
-    if (!leftDragging) return;
-    var rect = leftCol.getBoundingClientRect();
-    var pct  = Math.min(70, Math.max(15, ((e.clientY - rect.top) / rect.height) * 100));
-    sdrFrame.style.height = pct + '%';
-    mapFrame.style.flex   = 'none';
-    mapFrame.style.height = (100 - pct) + '%';
-});
-document.addEventListener('mouseup', function() {
-    if (!leftDragging) return;
-    leftDragging = false;
-    sdrFrame.style.pointerEvents = '';
-    mapFrame.style.pointerEvents = '';
-});
-</script>
-</body>
-</html>
-"""
-
-async def combined_http_handler(reader: asyncio.StreamReader,
-                                 writer: asyncio.StreamWriter):
-    try:
-        await reader.read(4096)
-        header = (
-            "HTTP/1.1 200 OK\r\n"
-            "Content-Type: text/html; charset=utf-8\r\n"
-            f"Content-Length: {len(COMBINED_HTML)}\r\n"
-            "Connection: close\r\n"
-            "\r\n"
-        ).encode()
-        writer.write(header + COMBINED_HTML)
-        await writer.drain()
-    except Exception:
-        pass
-    finally:
-        writer.close()
-
 # ── Reticulum + LXMF initialisation ──────────────────────────────────────────
 
 def init_rns_lxmf():
@@ -1031,272 +837,6 @@ def init_rns_lxmf():
     log.info("Display name: %s  Announce interval: %ds",
              DISPLAY_NAME, ANNOUNCE_INTERVAL)
 
-# ── Terminal WebSocket handler ────────────────────────────────────────────────
-
-_terminal_active = False
-
-async def terminal_ws_handler(ws):
-    global _terminal_active
-
-    if _terminal_active:
-        log.info("Terminal WS rejected (session already active): %s", ws.remote_address)
-        try:
-            await ws.send(
-                b"\r\n\x1b[33mTerminal in use elsewhere. "
-                b"Multiple connections not supported.\x1b[0m\r\n"
-            )
-            await ws.close()
-        except Exception:
-            pass
-        return
-
-    _terminal_active = True
-    log.info("Terminal WS connected: %s", ws.remote_address)
-    loop = asyncio.get_event_loop()
-
-    master_fd, slave_fd = pty.openpty()
-    fcntl.ioctl(master_fd, termios.TIOCSWINSZ,
-                struct.pack("HHHH", 24, 80, 0, 0))
-
-    env = {
-        "TERM":    "xterm-256color",
-        "HOME":    "/home/user",
-        "USER":    "user",
-        "LOGNAME": "user",
-        "SHELL":   "/bin/bash",
-        "PATH":    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "LANG":    "en_GB.UTF-8",
-    }
-
-    def _setup_child():
-        os.setsid()
-        fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
-
-    proc = await asyncio.create_subprocess_exec(
-        "/bin/bash", "--login",
-        stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
-        close_fds=True, env=env, cwd="/home/user",
-        preexec_fn=_setup_child,
-    )
-    os.close(slave_fd)
-
-    flags = fcntl.fcntl(master_fd, fcntl.F_GETFL)
-    fcntl.fcntl(master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-
-    pty_queue: asyncio.Queue = asyncio.Queue()
-
-    def _on_pty_readable():
-        try:
-            data = os.read(master_fd, 4096)
-            if data:
-                loop.call_soon_threadsafe(pty_queue.put_nowait, data)
-        except OSError:
-            loop.call_soon_threadsafe(pty_queue.put_nowait, None)
-
-    loop.add_reader(master_fd, _on_pty_readable)
-    stop = asyncio.Event()
-
-    async def _pty_to_ws():
-        while not stop.is_set():
-            try:
-                data = await asyncio.wait_for(pty_queue.get(), timeout=1.0)
-            except asyncio.TimeoutError:
-                continue
-            if data is None:
-                break
-            try:
-                await ws.send(data)
-            except Exception:
-                break
-        stop.set()
-
-    async def _ws_to_pty():
-        try:
-            async for msg in ws:
-                if isinstance(msg, bytes):
-                    try:
-                        os.write(master_fd, msg)
-                    except OSError:
-                        break
-                elif isinstance(msg, str):
-                    try:
-                        ctrl = json.loads(msg)
-                        if ctrl.get("type") == "resize":
-                            cols = max(1, int(ctrl.get("cols", 80)))
-                            rows = max(1, int(ctrl.get("rows", 24)))
-                            fcntl.ioctl(master_fd, termios.TIOCSWINSZ,
-                                        struct.pack("HHHH", rows, cols, 0, 0))
-                    except (json.JSONDecodeError, ValueError):
-                        pass
-        except websockets.exceptions.ConnectionClosed:
-            pass
-        finally:
-            stop.set()
-
-    try:
-        await asyncio.gather(_pty_to_ws(), _ws_to_pty())
-    finally:
-        _terminal_active = False
-        loop.remove_reader(master_fd)
-        try:
-            os.close(master_fd)
-        except OSError:
-            pass
-        try:
-            proc.kill()
-        except Exception:
-            pass
-        await proc.wait()
-        log.info("Terminal WS closed: %s", ws.remote_address)
-
-# ── Terminal page (port 8087) ─────────────────────────────────────────────────
-
-TERM_PAGE_HTML = b"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>raspi20 - Terminal</title>
-<link rel="stylesheet" href="/xterm.css">
-<script src="/xterm.js"></script>
-<script src="/addon-fit.js"></script>
-<style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-html, body { background: #000; width: 100%; height: 100%; overflow: hidden; font-family: monospace; }
-#titlebar {
-    height: 32px;
-    background: #0d0d0d;
-    border-bottom: 1px solid #1a1a1a;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 12px;
-    flex-shrink: 0;
-}
-#titlebar span { font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.06em; }
-#titlebar span.host { color: #66dd66; font-weight: bold; font-size: 18px; letter-spacing: 1px; text-transform: none; }
-#conn-status { font-size: 10px; color: #444; }
-#term-container {
-    position: absolute;
-    top: 32px; left: 0; right: 0; bottom: 0;
-    padding: 4px 6px;
-}
-</style>
-</head>
-<body>
-<div id="titlebar">
-    <span><span class="host">raspi20</span> Terminal</span>
-    <span id="conn-status">connecting...</span>
-</div>
-<div id="term-container"></div>
-<script>
-'use strict';
-var wsHost   = window.location.hostname;
-var statusEl = document.getElementById('conn-status');
-
-var term = new Terminal({
-    cursorBlink: true,
-    fontSize:    13,
-    fontFamily:  '"DejaVu Sans Mono", "Courier New", monospace',
-    theme: { background: '#000000', foreground: '#00ff00', cursor: '#00ff00',
-             selectionBackground: '#004400' },
-    scrollback: 1000,
-});
-var fitAddon = new FitAddon.FitAddon();
-term.loadAddon(fitAddon);
-term.open(document.getElementById('term-container'));
-setTimeout(function() { fitAddon.fit(); sendResize(); }, 100);
-new ResizeObserver(function() { fitAddon.fit(); sendResize(); })
-    .observe(document.getElementById('term-container'));
-window.addEventListener('resize', function() { fitAddon.fit(); sendResize(); });
-
-var termWs;
-function sendResize() {
-    if (termWs && termWs.readyState === WebSocket.OPEN)
-        termWs.send(JSON.stringify({type:'resize', cols:term.cols, rows:term.rows}));
-}
-function connect() {
-    termWs = new WebSocket('ws://' + wsHost + ':8085');
-    termWs.binaryType = 'arraybuffer';
-    termWs.onopen = function() {
-        statusEl.textContent = 'connected';
-        statusEl.style.color = '#006600';
-        sendResize();
-    };
-    termWs.onclose = function() {
-        statusEl.textContent = 'reconnecting...';
-        statusEl.style.color = '#664400';
-        term.write('[disconnected - reconnecting in 3s]');
-        setTimeout(connect, 3000);
-    };
-    termWs.onerror = function() {
-        statusEl.textContent = 'error';
-        statusEl.style.color = '#aa3333';
-    };
-    termWs.onmessage = function(e) {
-        if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data));
-    };
-}
-term.onData(function(d) {
-    if (termWs && termWs.readyState === WebSocket.OPEN)
-        termWs.send(new TextEncoder().encode(d));
-});
-connect();
-</script>
-<script>
-// Size control: change xterm's font size (zooming the page breaks xterm's
-// cell measurements), then refit and tell the server the new cols/rows.
-window.PAGEZOOM_APPLY = function(f) {
-    term.options.fontSize = Math.round(13 * f);
-    fitAddon.fit(); sendResize();
-};
-</script>
-<script src="/textsize.js"></script>
-</body>
-</html>
-"""
-
-async def term_page_handler(reader: asyncio.StreamReader,
-                             writer: asyncio.StreamWriter):
-    try:
-        raw = await reader.read(4096)
-        path = "/"
-        try:
-            first_line = raw.split(b"\r\n")[0].decode()
-            path = first_line.split(" ")[1].split("?")[0]
-        except Exception:
-            pass
-
-        if path in STATIC_FILES:
-            mime, fpath = STATIC_FILES[path]
-            try:
-                body = fpath.read_bytes()
-            except FileNotFoundError:
-                body = b"/* not found */"
-            header = (
-                "HTTP/1.1 200 OK\r\n"
-                f"Content-Type: {mime}\r\n"
-                f"Content-Length: {len(body)}\r\n"
-                "Access-Control-Allow-Origin: *\r\n"
-                "Connection: close\r\n"
-                "\r\n"
-            ).encode()
-            writer.write(header + body)
-        else:
-            header = (
-                "HTTP/1.1 200 OK\r\n"
-                "Content-Type: text/html; charset=utf-8\r\n"
-                f"Content-Length: {len(TERM_PAGE_HTML)}\r\n"
-                "Connection: close\r\n"
-                "\r\n"
-            ).encode()
-            writer.write(header + TERM_PAGE_HTML)
-        await writer.drain()
-    except Exception:
-        pass
-    finally:
-        writer.close()
-
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 async def main():
@@ -1306,9 +846,8 @@ async def main():
     db_init()
     db_load_canonical_hashes()
 
-    # ct155 (as ct168): only the chat page and its WebSocket, on 127.0.0.1. The combined page (:8084)
-    # and the shell terminal (:8085/:8087) of the raspi20 version are not
-    # started.
+    # cardzero: only the chat page (:8082) and its WebSocket (:8083). The combined
+    # page and the shell terminal of the original Pi Zero version are not started.
     log.info("rns-web (cardputer): UI http://0.0.0.0:%d  WS :%d", HTTP_PORT, WS_PORT)
 
     http_server      = await asyncio.start_server(http_handler,           "0.0.0.0", HTTP_PORT)

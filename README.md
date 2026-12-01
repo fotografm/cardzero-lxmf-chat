@@ -74,7 +74,7 @@ scp cardzero.tgz user@<cardputer-ip>:
 or, on the Cardputer, download a release tarball, e.g.
 
 ```sh
-wget -O cardzero.tgz https://github.com/<owner>/cardzero/archive/refs/heads/main.tar.gz
+wget -O cardzero.tgz https://github.com/fotografm/cardzero-lxmf-chat/archive/refs/heads/main.tar.gz
 ```
 
 **2. Unpack and run the installer on the Cardputer:**
