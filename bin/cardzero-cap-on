@@ -1,0 +1,9 @@
+#!/bin/sh
+# cardzero: power the Cap LoRa-1262 and enable its RF antenna switch.
+# Cap 5V rail is an LED-class switch; antenna switch = PI4IOE5V6408 (I2C1 0x43) P0 HIGH.
+set -e
+echo 1 > /sys/class/leds/ext_5v_out/brightness
+sleep 0.5
+i2cset -y 1 0x43 0x03 0x01   # P0 = output
+i2cset -y 1 0x43 0x07 0xFE   # P0 not high-impedance
+i2cset -y 1 0x43 0x05 0x01   # P0 = HIGH (antenna switch on)

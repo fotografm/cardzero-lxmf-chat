@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=TermTest
+Exec=/usr/local/bin/cz-termtest
+Terminal=true
+Icon=share/images/files.png
+Type=Application

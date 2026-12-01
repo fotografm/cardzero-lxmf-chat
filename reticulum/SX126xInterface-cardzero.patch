@@ -1,0 +1,24 @@
+--- SX126xInterface.py (upstream warrenjmcdonald/reticulum-meshadv-mod main, 2026-10-17)
++++ SX126xInterface.py (cardzero: pin_cs = -1 -> kernel spidev chip-select)
+@@ -414,6 +414,12 @@
+             raise
+ 
+     def _init_radio(self):
++        # cardzero patch: pin_cs = -1 means the kernel spidev chip-select
++        # (e.g. CE1 = GPIO7 on CardputerZero) frames each transfer, so the
++        # driver's own CS toggling becomes a no-op.
++        class _KernelCS:
++            def output(self, value): pass
++            def input(self): return 1
+         """Initialise the SX1262/SX1268 radio chip over SPI."""
+         from LoRaRF import SX126x, LoRaSpi, LoRaGpio
+ 
+@@ -436,7 +442,7 @@
+ 
+         self.radio = SX126x(
+             spi=LoRaSpi(self.spi_bus, self.spi_cs),
+-            cs=LoRaGpio(self.gpio_chip, self.pin_cs),
++            cs=(LoRaGpio(self.gpio_chip, self.pin_cs) if self.pin_cs >= 0 else _KernelCS()),  # cardzero patch
+             reset=LoRaGpio(self.gpio_chip, self.pin_reset),
+             busy=LoRaGpio(self.gpio_chip, self.pin_busy),
+             irq=irq,

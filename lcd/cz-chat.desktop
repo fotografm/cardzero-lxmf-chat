@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=LXMF Chat
+Exec=/usr/local/bin/cz-chat
+Terminal=false
+Icon=share/images/cz-chat.png
+Type=Application

@@ -1,0 +1,21 @@
+[Unit]
+Description=cardzero LXMF chat rns-web (:8082 page, :8083 WS, rnsd client)
+After=rnsd.service network-online.target
+Requires=rnsd.service
+PartOf=rnsd.service
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@HOME@/rns-web
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=@HOME@/rns-venv/bin:/usr/local/bin:/usr/bin:/bin
+# Wait for rnsd's shared instance, else rns-web would become the shared
+# instance itself and grab the radio.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 90); do @HOME@/rns-venv/bin/rnstatus >/dev/null 2>&1 && exit 0; sleep 1; done; echo "rnsd shared instance not up"; exit 1'
+ExecStart=@HOME@/rns-venv/bin/python @HOME@/rns-web/rns-web.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target rnsd.service

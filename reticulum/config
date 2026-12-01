@@ -1,0 +1,31 @@
+[reticulum]
+  enable_transport = False
+  share_instance = Yes
+  instance_name = default
+  panic_on_interface_error = No
+
+[logging]
+  loglevel = 5
+
+[interfaces]
+  # cardzero: CardputerZero + Cap LoRa-1262 (SX1262), NL parameters.
+  # Cap must be powered + antenna switch on first: cardzero-cap.service.
+  [[Cap LoRa-1262]]
+    type = SX126xInterface
+    interface_enabled = True
+    frequency = 869463000
+    bandwidth = 125000
+    spreadingfactor = 8
+    codingrate = 5
+    txpower = 20
+    sync_word = 0x12
+    spi_bus = 0
+    spi_cs = 1
+    gpio_chip = 0
+    pin_cs = -1
+    pin_irq = 23
+    pin_busy = 22
+    pin_reset = 26
+    pin_txen = -1
+    pin_rxen = -1
+    dio3_tcxo_voltage = 1.8

@@ -1,0 +1,12 @@
+[Unit]
+Description=cardzero: power Cap LoRa-1262 and enable antenna switch
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/cardzero-cap-on
+ExecStop=/bin/sh -c 'echo 0 > /sys/class/leds/ext_5v_out/brightness'
+
+[Install]
+WantedBy=multi-user.target

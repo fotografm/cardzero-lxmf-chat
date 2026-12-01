@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.bak-*
+# runtime data that must never be committed
+lxmf-storage/
+messages.db
+identity
