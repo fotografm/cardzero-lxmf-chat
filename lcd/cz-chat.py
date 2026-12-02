@@ -29,7 +29,10 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 WS_URL   = "ws://127.0.0.1:8083"
-FB_DEV   = "/dev/fb0"
+# The LCD's framebuffer number changes: with an HDMI monitor at boot the HDMI
+# driver takes fb0 and the LCD becomes fb1. M5's udev rule keeps /dev/fb_lcd
+# pointing at the LCD (the launcher uses it too), so prefer that.
+FB_DEV   = "/dev/fb_lcd" if os.path.exists("/dev/fb_lcd") else "/dev/fb0"
 KBD_DEV  = "/dev/input/by-path/platform-3f804000.i2c-event"
 W, H     = 320, 170
 KEYLOG   = "/tmp/cz-chat-keys.log"     # keys we don't map yet (for later)

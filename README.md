@@ -272,7 +272,10 @@ safe. Re-apply the patch if you update `SX126xInterface.py` from upstream.
 more. In testing the RNode decoded it without problems.
 
 **LCD app.** It draws with PIL, converts to RGB565 with numpy and writes to
-`/dev/fb0` (320×170, 16-bit). It reads the keyboard from
+`/dev/fb_lcd` (320×170, 16-bit). The LCD's framebuffer number is not fixed: with
+an HDMI monitor at boot the HDMI driver takes `/dev/fb0` and the LCD becomes
+`/dev/fb1`. M5's udev rule keeps `/dev/fb_lcd` pointing at the LCD (the launcher
+uses it too); the app falls back to `/dev/fb0` only if the link is missing. It reads the keyboard from
 `/dev/input/by-path/platform-3f804000.i2c-event` with evdev, grabbing it while
 running so the launcher ignores the keys.
 
@@ -312,12 +315,13 @@ Created at run time and never touched by the installer: `~/.reticulum/storage/`
 | Radio starts but never transmits or receives | TCXO voltage. Keep `dio3_tcxo_voltage = 1.8`. |
 | `Device or resource busy` on GPIO7 | `pin_cs` must be `-1`. The kernel owns GPIO7 as SPI CE1 (patched interface). |
 | rnsd running but the radio never opens | Another RNS program grabbed the shared instance while rnsd was starting. The rnsd unit now checks that it owns `@rns/default` and restarts otherwise. rns-web waits for rnsd. |
-| Other nodes shown by hash, or by a number (e.g. "68"), instead of their name | Announce names come in two formats: LXMF sends a msgpack list (LXMF ≥ 1.3 adds trailing data); NomadNet nodes and old LXMF send plain text. rns-web reads msgpack only when the first byte is a list marker (0x90–0x9f) and then only the first object; everything else is text. Before this fix, Ding's NomadNet node "Ding loramesh.org delivery stats" appeared as "68" ("D" = 0x44 = msgpack integer 68). |
+| Other nodes shown by hash, or by a number (e.g. "68"), instead of their name | Announce names come in two formats: LXMF sends a msgpack list (LXMF ≥ 1.3 adds trailing data); NomadNet nodes and old LXMF send plain text. rns-web reads msgpack only when the first byte is a list marker (0x90–0x9f) and then only the first object; everything else is text. Before this fix, Ding's NomadNet node "Ding loramesh.org delivery stats" appeared as "68" ("D" = 0x44 = msgpack integer 68). Propagation nodes announce `[enabled, timebase, ..., {1: name}]`: the name is in the metadata map under integer key 1, and msgpack refuses integer map keys unless `strict_map_key=False` (otherwise the raw bytes were shown, e.g. garbage before "Ding loramesh.org propagation"). |
 | Ping says "unknown destination type" | MeshChat nodes also announce a `call.audio` destination under the same name. rns-web now lists only chat-capable destinations, prefers the LXMF address, and Ping falls back to the node's LXMF address. |
 | Ping to a node fails, then works via a relay | Usually the far node not hearing you (weak uplink, collisions, or it is transmitting at that moment). Try again. A path via a better-placed transport node often works. |
 | Boot hangs in text mode / cloud-init stays running | The Raspberry Pi first-boot "new username" dialog waits on a hidden console. `sudo cancel-rename <user>` (part of `tweaks.sh slim`). This also removes the "SSH may not work…" login notice. |
 | Little free RAM, swap in use | The desktop is running. Use `tweaks.sh slim` and reboot (with `hdmi-desktop`, boot without a monitor). |
 | HDMI monitor stays black | Text mode (`slim`) has no desktop and the console is off on all screens (`fbcon=map:off`). Use `tweaks.sh hdmi-desktop` and boot with the monitor on, or `sudo systemctl start lightdm`. `cat /sys/class/drm/card0-HDMI-A-1/status` must say `connected`; a monitor that is off or asleep can read `disconnected`. |
+| An M5 app (e.g. the LoRa-1262 GPS app) seems stuck on "loading" after booting with HDMI | It draws to a hard-coded `/dev/fb0`, which is the HDMI screen after an HDMI boot. Press Esc to leave it, and boot without HDMI to use it. (LXMF Chat uses `/dev/fb_lcd` and is not affected.) |
 | LCD app shows old behaviour after an update | Leave it with Esc and open it again. Or `pkill -f cz-chat.py`, and the launcher comes back. |
 | LCD keys don't do what you expect | Every key event is logged to `/tmp/cz-chat-keys.log`. Errors go to `/tmp/cz-chat.err`. |
 | `sudo -v` asks for a password although sudo is passwordless | `sudo -v` needs *every* sudo rule to be NOPASSWD. The installer uses `sudo true`. |
