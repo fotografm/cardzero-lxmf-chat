@@ -1,0 +1,11 @@
+[Unit]
+Description=cardzero: start the desktop at boot only if an HDMI monitor is connected
+After=systemd-user-sessions.service
+ConditionPathExists=/usr/share/xsessions
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cardzero-hdmi-desktop
+
+[Install]
+WantedBy=multi-user.target

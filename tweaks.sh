@@ -1,12 +1,14 @@
 #!/bin/bash
 # cardzero optional device tweaks for the M5Stack CardputerZero (stock image).
 # Run ON THE CARDPUTER as your normal user (uses sudo):
-#     ./tweaks.sh slim | silence | screen-on | all
+#     ./tweaks.sh slim | hdmi-desktop | silence | screen-on | all
 #
 #   slim       more free RAM: GPU memory 128 -> 64 MB, boot to text mode (no Pi
 #              desktop; the M5 launcher keeps running), cancel the Raspberry Pi
 #              first-boot "new username" dialog that otherwise blocks text-mode boot.
 #              Needs a reboot. Camera apps may need more GPU memory.
+#   hdmi-desktop  at boot, start the Pi desktop only if an HDMI monitor is
+#              connected (needs slim's text-mode boot; run from the repo folder)
 #   silence    silence the launcher's key/startup/shutdown sounds (other audio unchanged)
 #   screen-on  LCD never goes dark ("Dark time" = never)
 #   all        all of the above
@@ -32,6 +34,19 @@ slim() {
         echo "first-boot rename dialog cancelled"
     fi
     echo "reboot to apply: sudo systemctl reboot"
+}
+
+hdmi_desktop() {
+    say "hdmi-desktop: desktop at boot only with an HDMI monitor"
+    local here
+    here=$(cd "$(dirname "$0")" && pwd)
+    sudo install -m 755 "$here/bin/cardzero-hdmi-desktop" /usr/local/bin/cardzero-hdmi-desktop
+    sudo install -m 644 "$here/systemd/cardzero-hdmi-desktop.service" /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable cardzero-hdmi-desktop.service
+    [ "$(systemctl get-default)" = multi-user.target ] \
+        || echo "note: default target is $(systemctl get-default) — run 'slim' too, or the desktop starts anyway"
+    echo "takes effect at the next boot"
 }
 
 silence() {
@@ -78,14 +93,15 @@ EOF
     systemctl --user try-restart APPLaunch 2>/dev/null || true
 }
 
-[ $# -gt 0 ] || { sed -n '2,15p' "$0"; exit 1; }
+[ $# -gt 0 ] || { sed -n '2,17p' "$0"; exit 1; }
 for a in "$@"; do
     case "$a" in
         slim) slim ;;
         silence) silence ;;
         screen-on) screen_on ;;
-        all) slim; silence; screen_on ;;
-        -h|--help) sed -n '2,15p' "$0" ;;
+        hdmi-desktop) hdmi_desktop ;;
+        all) slim; hdmi_desktop; silence; screen_on ;;
+        -h|--help) sed -n '2,17p' "$0" ;;
         *) echo "unknown tweak: $a"; exit 1 ;;
     esac
 done

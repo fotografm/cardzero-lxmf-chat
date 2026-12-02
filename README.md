@@ -58,6 +58,16 @@ Tested on 2026-12-01: CardputerZero (C154, stock M5Stack image, Debian 13
 
 Power the Cardputer **off** before fitting or removing the cap (no hot-swap).
 
+**The power slider is safe to use on its own.** Sliding it left is not a hard
+cut: M5Stack's kernel module `powerfail_suo` watches the switch (GPIO6,
+`SW_DET`). It turns the backlight off, then uses the SysRq keys **S** (sync all
+data to the SD card), **U** (remount filesystems read-only) and **O** (power
+off). The SD card can't be corrupted that way. It is an emergency stop rather
+than a full shutdown, though: running programs aren't stopped first, so rnsd
+doesn't save its list of known nodes and paths (it relearns them from
+announces). For a fully clean stop run `sudo poweroff`, then slide left.
+Chat messages are safe either way: rns-web writes each one to its database at once.
+
 ## 2. Install
 
 You need: the Cardputer on your network (Wi-Fi, or Ethernet with the USB switch
@@ -124,16 +134,26 @@ others see you straight away.
 
 ## 3. Optional tweaks
 
-`./tweaks.sh slim | silence | screen-on | all`
+`./tweaks.sh slim | hdmi-desktop | silence | screen-on | all`
 
 | Tweak | What it does | Why |
 |---|---|---|
 | `slim` | GPU memory 128 → 64 MB; boot to text mode (no Raspberry Pi desktop); cancels the Raspberry Pi first-boot "enter new username" dialog. **Reboot afterwards.** | With the stock desktop, only about 126 MB is free and swap is in use. After `slim`, about 200 MB is free with no swap, even with everything running. The M5 launcher is a separate service and keeps working. |
+| `hdmi-desktop` | Installs `cardzero-hdmi-desktop.service`. At boot it checks `/sys/class/drm/card*-HDMI-A-*/status`: with a monitor **connected** it starts the Raspberry Pi desktop (lightdm) on HDMI; without one the device stays in `slim`'s text mode. Use together with `slim`. | HDMI works when you want it, without paying ~70 MB of RAM the rest of the time. Checked **at boot only**: plug the monitor in and switch it on before powering up. |
 | `silence` | Replaces the launcher's 17 UI sounds (keys, startup, shutdown, …) with silence, using `dpkg-divert` so updates keep them silent | No beeping; music and other apps' audio are unchanged |
 | `screen-on` | Sets the launcher's "Dark time" to never (`"dark_time": 0` in `~/.config/cardputerzero/config.json`) | The LCD stays on |
 
 Camera apps may need more than 64 MB of GPU memory. Undo instructions are in
 [Uninstall](#9-uninstall).
+
+**HDMI with `slim`:** in text mode nothing draws to HDMI. The stock image also
+turns the text console off on all screens (`fbcon=map:off`), so a connected
+monitor stays black. Options: `hdmi-desktop` (desktop at boot when a monitor
+is connected), `sudo systemctl start lightdm` (desktop until the next reboot,
+needs a USB keyboard/mouse or Desk Mode), or the M5 store app **Desk Mode**
+(starts the desktop on plug-in and lets the built-in keyboard type on it).
+Measured: text mode about 185–200 MB free and no swap; with the desktop about
+95–135 MB free and 140+ MB in swap.
 
 ## 4. Using it
 
@@ -268,6 +288,7 @@ which are translated with a table derived from Desk Mode (see credits).
 | `~/.reticulum/config` | `reticulum/config` (only if no config exists) |
 | `~/.reticulum/interfaces/SX126xInterface.py` | `reticulum/SX126xInterface.py` (upstream + cardzero patch) |
 | `/usr/local/bin/cardzero-cap-on` | `bin/cardzero-cap-on` |
+| `/usr/local/bin/cardzero-hdmi-desktop`, `/etc/systemd/system/cardzero-hdmi-desktop.service` | `bin/`, `systemd/` (only with `tweaks.sh hdmi-desktop`) |
 | `/etc/systemd/system/cardzero-cap.service`, `rnsd.service`, `rns-web.service` | `systemd/` (`@USER@` and `@HOME@` filled in) |
 | `~/rns-web/rns-web.py`, `rns-index.html`, `textsize.js` | `rns-web/` |
 | `~/cardzero-lcd/cz-chat.py`, `/usr/local/bin/cz-chat` | `lcd/` |
@@ -295,7 +316,8 @@ Created at run time and never touched by the installer: `~/.reticulum/storage/`
 | Ping says "unknown destination type" | MeshChat nodes also announce a `call.audio` destination under the same name. rns-web now lists only chat-capable destinations, prefers the LXMF address, and Ping falls back to the node's LXMF address. |
 | Ping to a node fails, then works via a relay | Usually the far node not hearing you (weak uplink, collisions, or it is transmitting at that moment). Try again. A path via a better-placed transport node often works. |
 | Boot hangs in text mode / cloud-init stays running | The Raspberry Pi first-boot "new username" dialog waits on a hidden console. `sudo cancel-rename <user>` (part of `tweaks.sh slim`). This also removes the "SSH may not work…" login notice. |
-| Little free RAM, swap in use | The stock desktop is running. Use `tweaks.sh slim` and reboot. |
+| Little free RAM, swap in use | The desktop is running. Use `tweaks.sh slim` and reboot (with `hdmi-desktop`, boot without a monitor). |
+| HDMI monitor stays black | Text mode (`slim`) has no desktop and the console is off on all screens (`fbcon=map:off`). Use `tweaks.sh hdmi-desktop` and boot with the monitor on, or `sudo systemctl start lightdm`. `cat /sys/class/drm/card0-HDMI-A-1/status` must say `connected`; a monitor that is off or asleep can read `disconnected`. |
 | LCD app shows old behaviour after an update | Leave it with Esc and open it again. Or `pkill -f cz-chat.py`, and the launcher comes back. |
 | LCD keys don't do what you expect | Every key event is logged to `/tmp/cz-chat-keys.log`. Errors go to `/tmp/cz-chat.err`. |
 | `sudo -v` asks for a password although sudo is passwordless | `sudo -v` needs *every* sudo rule to be NOPASSWD. The installer uses `sudo true`. |
@@ -330,6 +352,7 @@ Undo the tweaks:
 - **silence:** for each silenced file `F` in `/usr/share/APPLaunch/share/audio/`, run
   `sudo rm F && sudo dpkg-divert --rename --remove F`. Then
   `systemctl --user restart APPLaunch`.
+- **hdmi-desktop:** `sudo systemctl disable cardzero-hdmi-desktop`.
 - **screen-on:** choose a Dark time in the launcher's Settings.
 
 ## 10. Credits and licences
