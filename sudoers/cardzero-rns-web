@@ -1,3 +1,4 @@
-# cardzero: the LCD chat app (cz-chat) may start rns-web without a password.
-# Exactly this one command; nothing else is allowed. Installed by install.sh.
-@USER@ ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block rns-web.service
+# cardzero: the LCD chat app (cz-chat) may start and stop rns-web without a
+# password: opening the app starts it (radio live), quitting stops it (radio
+# silent). Exactly these two commands; nothing else is allowed. Installed by install.sh.
+@USER@ ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block rns-web.service, /usr/bin/systemctl stop rns-web.service

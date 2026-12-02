@@ -8,7 +8,7 @@ Draws with PIL straight into /dev/fb0 (RGB565) and reads the built-in
 keyboard with evdev (grabbed while running, so the launcher ignores it).
 
 Screens
-  Nodes : Up/Down select, Enter open chat, P or Tab ping, A announce, Esc quit
+  Nodes : Up/Down select, Enter open chat, P or Tab ping, A announce, Esc twice quit (stops rns-web = radio off)
   Chat  : type + Enter send, Tab ping, Up/Down scroll, Esc back
   Ping  : Enter ping again, Esc close
 
@@ -168,7 +168,7 @@ def render_nodes(d, st):
         d.text((2 + CH_W * 2, y), name, font=F_MONO_B if idx == st.sel else F_MONO,
                fill=TEXT if idx == st.sel else (200, 200, 200))
         d.text((W - 4 - F_MONO.getlength(right), y), right, font=F_MONO, fill=MUTED)
-    draw_hint(d, "F/X select  ⏎ chat  P/Tab ping  A announce  Esc quit")
+    draw_hint(d, "F/X select  ⏎ chat  P/Tab ping  A announce  Esc×2 quit")
 
 
 def wrap_msg(m):
@@ -287,6 +287,7 @@ class App:
         self.dirty = asyncio.Event()
         self.quit = asyncio.Event()
         self.shift = False
+        self.esc_t = 0               # time of the first Esc on the node list
         self.fb = None
 
     def mark(self):
@@ -373,6 +374,36 @@ class App:
             self.st.web_note = "Can't start rns-web (sudo rule missing?)"
             self.mark()
 
+    def show(self, text, colour):
+        """Full-screen status line (used while quitting)."""
+        img = Image.new("RGB", (W, H), BG)
+        d = ImageDraw.Draw(img)
+        draw_bar(d, self.st, "LXMF Chat")
+        d.text(((W - F_MONO_B.getlength(text)) // 2, 75), text, font=F_MONO_B, fill=colour)
+        try:
+            self.fb.seek(0)
+            self.fb.write(to_rgb565(img))
+        except Exception:
+            pass
+
+    async def stop_web(self):
+        """Quitting the app = radio silence: stop rns-web (it announces, answers
+        pings and sends receipts; rnsd alone transmits nothing with transport off).
+        Allowed by the sudoers rule installed by install.sh."""
+        self.show("Stopping rns-web (radio off)…", YELLOW)
+        try:
+            p = await asyncio.create_subprocess_exec(
+                "sudo", "-n", "/usr/bin/systemctl", "stop", "rns-web.service",
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            rc = await asyncio.wait_for(p.wait(), 20)
+        except Exception:
+            rc = -1
+        if rc == 0:
+            self.show("Radio off (rns-web stopped)", GREEN)
+        else:
+            self.show("Could not stop rns-web!", RED)
+        await asyncio.sleep(1.5)
+
     async def ws_loop(self):
         import websockets
         self.last_start = 0
@@ -455,7 +486,12 @@ class App:
                 await self.send({"cmd": "announce_now"})
                 st.say("Announcing…")
             elif name == "ESC":
-                self.quit.set()
+                # Two presses within 2 s, so a stray Esc doesn't close the chat
+                if now() - self.esc_t < 2:
+                    self.quit.set()
+                else:
+                    self.esc_t = now()
+                    st.say("Press Esc again to quit", 2)
             self.mark()
             return
         # chat
@@ -550,8 +586,10 @@ class App:
         self.fb = open(FB_DEV, "r+b", buffering=0)
         tasks = [asyncio.create_task(c) for c in (self.ws_loop(), self.kbd_loop(), self.render_loop())]
         await self.quit.wait()
-        for t in tasks:
+        for t in tasks:          # ws_loop first: it would start rns-web again
             t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await self.stop_web()
         try:
             self.fb.seek(0)
             self.fb.write(b"\x00" * (W * H * 2))

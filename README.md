@@ -113,7 +113,8 @@ The installer:
 5. installs the cap power service, the systemd units `cardzero-cap`, `rnsd`
    and `rns-web`, and a sudoers rule (`/etc/sudoers.d/cardzero-rns-web`,
    checked with `visudo`) that lets your user run exactly
-   `systemctl start --no-block rns-web.service` without a password;
+   `systemctl start --no-block rns-web.service` and
+   `systemctl stop rns-web.service` without a password;
 6. installs rns-web in `~/rns-web/` with your display name;
 7. installs the LCD app (`~/cardzero-lcd/`, `/usr/local/bin/cz-chat`, a launcher
    entry and an icon) and restarts the M5 launcher so "LXMF Chat" appears;
@@ -132,8 +133,11 @@ the interface's TX counter stays at 0 B). rns-web, which announces you about
 5 s after it starts and then every 15 minutes, starts when you open
 **LXMF Chat**: the app can't reach it, runs the allowed `sudo` command, shows
 "Starting rns-web (radio goes live)…" and connects 10–20 s later. Leaving the
-app keeps rns-web running (messages still arrive, the web page works). To go
-silent again: `sudo systemctl stop rns-web`, or reboot. Until rns-web has been
+**quitting** the app (Esc twice on the node list) **stops rns-web again**: the
+screen shows "Radio off (rns-web stopped)" and the Cardputer is silent — no
+announces, no answer to pings or path requests (checked: TX counter unchanged
+while ct155 pinged it). The web page on :8082 is only available while the app
+has rns-web running. Manually: `sudo systemctl start|stop rns-web`. Until rns-web has been
 started, the web page on :8082 is not available and the node list starts empty.
 Once live, you are reachable: incoming messages get delivery receipts and
 pings get answered.
@@ -186,10 +190,11 @@ Now** announces this node. The page reloads itself when rns-web restarts.
 
 Opening it starts rns-web if it isn't running (see "Radio silence" in
 section 2), so this is the moment the Cardputer starts transmitting.
+Quitting it (Esc twice) stops rns-web: radio silent again.
 
 | Screen | Keys |
 |---|---|
-| **Nodes** | **F** up, **X** down (also **Fn+F / Fn+X**), **Enter** open chat, **P** or **Tab** ping, **A** announce, **Esc** back to the launcher |
+| **Nodes** | **F** up, **X** down (also **Fn+F / Fn+X**), **Enter** open chat, **P** or **Tab** ping, **A** announce, **Esc twice** (within 2 s) quit + stop rns-web (radio off) |
 | **Chat** | type, **Enter** send, **Backspace** delete, **Tab** ping, **Fn+F / Fn+X** scroll, **Esc** back to the node list |
 | **Ping** | **Enter** ping again, **Esc** close |
 
