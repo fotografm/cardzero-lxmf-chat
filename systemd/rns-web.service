@@ -18,4 +18,6 @@ Restart=always
 RestartSec=10
 
 [Install]
-WantedBy=multi-user.target rnsd.service
+# Not enabled by default: started on demand by the LCD app (cz-chat), so the
+# radio stays silent until then. install.sh --web-at-boot enables it at boot.
+WantedBy=multi-user.target

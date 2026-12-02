@@ -79,6 +79,7 @@ class State:
         self.my_hash = ""
         self.my_name = "cardputer"
         self.connected = False
+        self.web_note = ""           # shown while not connected (starting rns-web, errors)
         self.announces = {}          # hash -> {hash,name,hops,ts}
         self.convs = {}              # hash -> {peer_hash,peer_name,ts}
         self.messages = {}           # hash -> [msg]
@@ -146,7 +147,7 @@ def render_nodes(d, st):
     top, bottom = 18, H - 13
     rows = (bottom - top) // LINE
     if not nodes:
-        d.text((8, 60), "Waiting for announces…" if st.connected else "Connecting to rns-web…",
+        d.text((8, 60), "Waiting for announces…" if st.connected else (st.web_note or "Connecting to rns-web…"),
                font=F_MONO, fill=MUTED)
     st.sel = max(0, min(st.sel, len(nodes) - 1))
     first = max(0, st.sel - rows + 1)
@@ -354,13 +355,32 @@ class App:
                 st.ping_lines.append(("No reply: " + str(r.get("error", "?")), RED))
         self.mark()
 
+    async def start_web(self):
+        """rns-web does not start at boot (radio silence until this app is opened).
+        Start it via the sudoers rule installed by install.sh (exactly this command)."""
+        self.last_start = now()
+        self.st.web_note = "Starting rns-web (radio goes live)…"
+        self.mark()
+        try:
+            p = await asyncio.create_subprocess_exec(
+                "sudo", "-n", "/usr/bin/systemctl", "start", "--no-block", "rns-web.service",
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            rc = await p.wait()
+        except Exception:
+            rc = -1
+        if rc != 0:
+            self.st.web_note = "Can't start rns-web (sudo rule missing?)"
+            self.mark()
+
     async def ws_loop(self):
         import websockets
+        self.last_start = 0
         while not self.quit.is_set():
             try:
                 async with websockets.connect(WS_URL, max_size=None) as ws:
                     self.ws = ws
                     self.st.connected = True
+                    self.st.web_note = ""
                     self.mark()
                     for c in ("get_identity", "get_announces", "get_conversations"):
                         await ws.send(json.dumps({"cmd": c}))
@@ -376,7 +396,11 @@ class App:
             self.ws = None
             self.st.connected = False
             self.mark()
-            await asyncio.sleep(3)
+            # Not reachable: start rns-web, then keep trying to connect (it takes
+            # 10-20 s to come up). Retry the start at most once a minute.
+            if not self.snapshot and now() - self.last_start > 60:
+                await self.start_web()
+            await asyncio.sleep(2)
 
     # actions
     async def start_ping(self, h):

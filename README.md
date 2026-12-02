@@ -110,25 +110,43 @@ The installer:
    Reticulum config into `~/.reticulum/config`. **An existing config is never
    overwritten**: if it has no SX126x section, the cardzero version is saved as
    `config.cardzero` for you to merge;
-5. installs the cap power service and the systemd units `cardzero-cap`,
-   `rnsd` and `rns-web`;
+5. installs the cap power service, the systemd units `cardzero-cap`, `rnsd`
+   and `rns-web`, and a sudoers rule (`/etc/sudoers.d/cardzero-rns-web`,
+   checked with `visudo`) that lets your user run exactly
+   `systemctl start --no-block rns-web.service` without a password;
 6. installs rns-web in `~/rns-web/` with your display name;
 7. installs the LCD app (`~/cardzero-lcd/`, `/usr/local/bin/cz-chat`, a launcher
    entry and an icon) and restarts the M5 launcher so "LXMF Chat" appears;
-8. enables and starts everything, then prints the radio status and the page URL.
+8. enables `cardzero-cap` and `rnsd` at boot (rns-web only with
+   `--web-at-boot`, see below), starts them, and prints the radio status.
 
 Running it again is safe. Program files are replaced, but configs, identities
 and messages are kept. Options: `--name NAME` sets the LXMF display name
-(default `cardputer`); `--no-lcd` installs the web page only.
+(default `cardputer`); `--no-lcd` installs the web page only (and implies
+`--web-at-boot`); `--web-at-boot` starts rns-web at boot as before.
+
+**Radio silence until you open the chat (default).** At boot only
+`cardzero-cap` and `rnsd` start. rnsd just listens: transport is off and it
+has nothing of its own to announce, so **nothing is transmitted** (checked:
+the interface's TX counter stays at 0 B). rns-web, which announces you about
+5 s after it starts and then every 15 minutes, starts when you open
+**LXMF Chat**: the app can't reach it, runs the allowed `sudo` command, shows
+"Starting rns-web (radio goes live)…" and connects 10–20 s later. Leaving the
+app keeps rns-web running (messages still arrive, the web page works). To go
+silent again: `sudo systemctl stop rns-web`, or reboot. Until rns-web has been
+started, the web page on :8082 is not available and the node list starts empty.
+Once live, you are reachable: incoming messages get delivery receipts and
+pings get answered.
 
 **3. Check:**
 
 ```sh
 ~/rns-venv/bin/rnstatus           # SX126xInterface[Cap LoRa-1262]  Status: Up
-systemctl status rnsd rns-web
+systemctl status rnsd rns-web    # rns-web: inactive until LXMF Chat starts it
 ```
 
-Open `http://<cardputer-ip>:8082` in a browser. Other nodes appear as their
+Open **LXMF Chat** (or `sudo systemctl start rns-web`), then
+`http://<cardputer-ip>:8082` in a browser. Other nodes appear as their
 announces arrive, typically within 15–60 minutes. Press **Announce Now** so
 others see you straight away.
 
@@ -165,6 +183,9 @@ interface, relay and the signal of the reply as your radio heard it. **Announce
 Now** announces this node. The page reloads itself when rns-web restarts.
 
 ### LCD — "LXMF Chat" in the launcher menu
+
+Opening it starts rns-web if it isn't running (see "Radio silence" in
+section 2), so this is the moment the Cardputer starts transmitting.
 
 | Screen | Keys |
 |---|---|
@@ -293,6 +314,7 @@ which are translated with a table derived from Desk Mode (see credits).
 | `/usr/local/bin/cardzero-cap-on` | `bin/cardzero-cap-on` |
 | `/usr/local/bin/cardzero-hdmi-desktop`, `/etc/systemd/system/cardzero-hdmi-desktop.service` | `bin/`, `systemd/` (only with `tweaks.sh hdmi-desktop`) |
 | `/etc/systemd/system/cardzero-cap.service`, `rnsd.service`, `rns-web.service` | `systemd/` (`@USER@` and `@HOME@` filled in) |
+| `/etc/sudoers.d/cardzero-rns-web` | `sudoers/cardzero-rns-web` (`@USER@` filled in, mode 440) |
 | `~/rns-web/rns-web.py`, `rns-index.html`, `textsize.js` | `rns-web/` |
 | `~/cardzero-lcd/cz-chat.py`, `/usr/local/bin/cz-chat` | `lcd/` |
 | `/usr/share/APPLaunch/applications/cz-chat.desktop`, `/usr/share/APPLaunch/share/images/cz-chat.png` | `lcd/` |
@@ -314,6 +336,8 @@ Created at run time and never touched by the installer: `~/.reticulum/storage/`
 | `SX126xInterface … not detected` / no RX | Cap not powered or antenna switch off: `systemctl status cardzero-cap`. Check `cat /sys/class/leds/ext_5v_out/brightness` = 1 and `i2cget -y 1 0x43 0x05` = 0x01. Power off before fitting the cap. |
 | Radio starts but never transmits or receives | TCXO voltage. Keep `dio3_tcxo_voltage = 1.8`. |
 | `Device or resource busy` on GPIO7 | `pin_cs` must be `-1`. The kernel owns GPIO7 as SPI CE1 (patched interface). |
+| LXMF Chat says "Can't start rns-web (sudo rule missing?)" | `/etc/sudoers.d/cardzero-rns-web` is missing or doesn't match: re-run `./install.sh`. Check with `sudo -n -l /usr/bin/systemctl start --no-block rns-web.service`. |
+| Web page :8082 not reachable | rns-web starts only when LXMF Chat is opened (default). Open the app, or `sudo systemctl start rns-web`, or install with `--web-at-boot`. |
 | rnsd running but the radio never opens | Another RNS program grabbed the shared instance while rnsd was starting. The rnsd unit now checks that it owns `@rns/default` and restarts otherwise. rns-web waits for rnsd. |
 | Other nodes shown by hash, or by a number (e.g. "68"), instead of their name | Announce names come in two formats: LXMF sends a msgpack list (LXMF ≥ 1.3 adds trailing data); NomadNet nodes and old LXMF send plain text. rns-web reads msgpack only when the first byte is a list marker (0x90–0x9f) and then only the first object; everything else is text. Before this fix, Ding's NomadNet node "Ding loramesh.org delivery stats" appeared as "68" ("D" = 0x44 = msgpack integer 68). Propagation nodes announce `[enabled, timebase, ..., {1: name}]`: the name is in the metadata map under integer key 1, and msgpack refuses integer map keys unless `strict_map_key=False` (otherwise the raw bytes were shown, e.g. garbage before "Ding loramesh.org propagation"). |
 | Ping says "unknown destination type" | MeshChat nodes also announce a `call.audio` destination under the same name. rns-web now lists only chat-capable destinations, prefers the LXMF address, and Ping falls back to the node's LXMF address. |
@@ -343,7 +367,7 @@ Other notes:
 
 ```sh
 sudo systemctl disable --now rns-web rnsd cardzero-cap
-sudo rm /etc/systemd/system/{rns-web,rnsd,cardzero-cap}.service /usr/local/bin/{cardzero-cap-on,cz-chat}
+sudo rm /etc/systemd/system/{rns-web,rnsd,cardzero-cap}.service /usr/local/bin/{cardzero-cap-on,cz-chat} /etc/sudoers.d/cardzero-rns-web
 sudo rm /usr/share/APPLaunch/applications/cz-chat.desktop /usr/share/APPLaunch/share/images/cz-chat.png
 sudo systemctl daemon-reload; systemctl --user restart APPLaunch
 rm -rf ~/rns-venv ~/cardzero-lcd ~/.reticulum/interfaces/SX126xInterface.py

@@ -3,10 +3,13 @@
 # with the Cap LoRa-1262 (bare SX1262 on SPI).
 #
 # Run ON THE CARDPUTER, as your normal user (it uses sudo), from the unpacked repo:
-#     ./install.sh [--name NAME] [--no-lcd]
+#     ./install.sh [--name NAME] [--no-lcd] [--web-at-boot]
 #
 #   --name NAME   LXMF display name shown to other nodes (default: cardputer)
-#   --no-lcd      skip the LCD chat app (web page only)
+#   --no-lcd      skip the LCD chat app (web page only; implies --web-at-boot)
+#   --web-at-boot start rns-web at boot. Default: rns-web starts only when the
+#                 LCD app 'LXMF Chat' is opened, so the radio stays silent until then
+#                 (rnsd starts at boot but only listens: transport off).
 #
 # Safe to run again: it re-installs the program files, but never overwrites an
 # existing ~/.reticulum/config, Reticulum identity, LXMF identity or message DB.
@@ -16,10 +19,12 @@ cd "$(dirname "$0")"
 
 NAME="cardputer"
 LCD=1
+WEB_BOOT=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --name)   NAME="${2:-}"; shift 2 ;;
-        --no-lcd) LCD=0; shift ;;
+        --no-lcd) LCD=0; WEB_BOOT=1; shift ;;
+        --web-at-boot) WEB_BOOT=1; shift ;;
         -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1 (see --help)"; exit 1 ;;
     esac
@@ -81,6 +86,12 @@ for u in cardzero-cap rnsd rns-web; do
     render "systemd/$u.service" "/etc/systemd/system/$u.service" 644
 done
 sudo systemctl daemon-reload
+# The LCD app may start rns-web (exactly that command) without a password.
+tmp=$(mktemp)
+sed "s|@USER@|$U|g" sudoers/cardzero-rns-web > "$tmp"
+sudo visudo -cqf "$tmp" || { echo "sudoers rule failed visudo check"; rm -f "$tmp"; exit 1; }
+sudo install -m 440 -o root -g root "$tmp" /etc/sudoers.d/cardzero-rns-web
+rm -f "$tmp"
 
 # ── rns-web (chat page :8082 + WebSocket :8083) ───────────────────────────────
 say "rns-web chat service (display name: $NAME)"
@@ -104,13 +115,19 @@ if [ "$LCD" = 1 ]; then
 fi
 
 # ── start ─────────────────────────────────────────────────────────────────────
-say "Enable + (re)start cardzero-cap, rnsd, rns-web"
-sudo systemctl enable cardzero-cap rnsd rns-web >/dev/null 2>&1
+say "Enable + (re)start cardzero-cap, rnsd$( [ "$WEB_BOOT" = 1 ] && echo ", rns-web" )"
+sudo systemctl enable cardzero-cap rnsd >/dev/null 2>&1
+if [ "$WEB_BOOT" = 1 ]; then
+    sudo systemctl enable rns-web >/dev/null 2>&1
+else
+    sudo systemctl disable rns-web >/dev/null 2>&1   # started on demand by LXMF Chat
+fi
 sudo systemctl restart cardzero-cap
-sudo systemctl restart rnsd          # rns-web is PartOf=rnsd and restarts with it
-sudo systemctl start rns-web
+sudo systemctl restart rnsd          # a running rns-web is PartOf=rnsd and restarts with it
+[ "$WEB_BOOT" = 1 ] && sudo systemctl start rns-web
 for i in $(seq 1 60); do
-    systemctl is-active -q rns-web && "$VENV/bin/rnstatus" 2>/dev/null | grep -q "SX126xInterface" && break
+    "$VENV/bin/rnstatus" 2>/dev/null | grep -q "SX126xInterface" \
+        && { [ "$WEB_BOOT" = 0 ] || systemctl is-active -q rns-web; } && break
     sleep 2
 done
 
@@ -119,6 +136,12 @@ say "Status"
 systemctl is-active cardzero-cap rnsd rns-web | paste -sd' ' | sed 's/^/services: /'
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
+if [ "$WEB_BOOT" = 1 ]; then
+    echo "rns-web:    starts at boot"
+else
+    echo "rns-web:    starts when you open 'LXMF Chat' (radio silent until then;"
+    echo "            'sudo systemctl stop rns-web' makes it silent again)"
+fi
 echo "Chat page:  http://${IP:-<cardputer-ip>}:8082"
 [ "$LCD" = 1 ] && echo "LCD:        open 'LXMF Chat' in the launcher menu"
 echo "Logs:       journalctl -u rnsd -u rns-web -f     (Reticulum log: ~/.reticulum/logfile)"
