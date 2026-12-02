@@ -36,6 +36,7 @@ FB_DEV   = "/dev/fb_lcd" if os.path.exists("/dev/fb_lcd") else "/dev/fb0"
 KBD_DEV  = "/dev/input/by-path/platform-3f804000.i2c-event"
 W, H     = 320, 170
 KEYLOG   = "/tmp/cz-chat-keys.log"     # keys we don't map yet (for later)
+TICK     = 5        # s between periodic redraws (clock + node ages); events redraw at once
 
 FONT_DIR = "/usr/share/fonts/truetype/dejavu/"
 F_MONO   = ImageFont.truetype(FONT_DIR + "DejaVuSansMono.ttf", 11)
@@ -520,8 +521,10 @@ class App:
                 await asyncio.wait_for(self.dirty.wait(), timeout=1.0)
             except asyncio.TimeoutError:
                 pass
-            # refresh ages/clock every 30 s, toasts when they expire
-            if not self.dirty.is_set() and now() - last_tick < 30 and not (
+            # Events (announce, message, ping…) redraw at once; otherwise refresh
+            # the clock and node ages every TICK s (the timer restarts after any
+            # redraw). One redraw costs ~50 ms CPU on the CM0, so 5 s is ~1 % of a core.
+            if not self.dirty.is_set() and now() - last_tick < TICK and not (
                     self.st.toast and self.st.toast_until and now() > self.st.toast_until):
                 continue
             if self.st.toast and now() > self.st.toast_until:

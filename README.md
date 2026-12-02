@@ -199,7 +199,9 @@ digit symbols.
 
 Nodes with unread messages are marked with a yellow ●, and a new message pops up
 a short notice on any screen. Hops show as `1hop`, `2hop`, …; the age column is
-the time since the node was last heard.
+the time since the node was last heard. Announces, messages and ping results redraw the
+screen at once; the clock and ages also refresh every 5 s (`TICK` in
+`cz-chat.py`; one redraw costs about 50 ms CPU, so ~1 % of a core).
 
 > When the app is updated, a copy that is already open keeps running the old
 > code until you leave it with **Esc** and open it again.
