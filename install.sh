@@ -7,9 +7,9 @@
 #
 #   --name NAME   LXMF display name shown to other nodes (default: cardputer)
 #   --no-lcd      skip the LCD chat app (web page only; implies --web-at-boot)
-#   --web-at-boot start rns-web at boot. Default: rns-web starts only when the
-#                 LCD app 'LXMF Chat' is opened, so the radio stays silent until then
-#                 (rnsd starts at boot but only listens: transport off).
+#   --web-at-boot start cardzero-cap, rnsd and rns-web at boot. Default: nothing
+#                 starts at boot; opening the LCD app 'LXMF Chat' starts them and
+#                 quitting it stops them (radio silent, LoRa cap free for M5's apps).
 #
 # Safe to run again: it re-installs the program files, but never overwrites an
 # existing ~/.reticulum/config, Reticulum identity, LXMF identity or message DB.
@@ -115,33 +115,38 @@ if [ "$LCD" = 1 ]; then
 fi
 
 # ── start ─────────────────────────────────────────────────────────────────────
-say "Enable + (re)start cardzero-cap, rnsd$( [ "$WEB_BOOT" = 1 ] && echo ", rns-web" )"
-sudo systemctl enable cardzero-cap rnsd >/dev/null 2>&1
+say "Services: $( [ "$WEB_BOOT" = 1 ] && echo "start at boot" || echo "on demand (LXMF Chat)" )"
 if [ "$WEB_BOOT" = 1 ]; then
-    sudo systemctl enable rns-web >/dev/null 2>&1
+    sudo systemctl enable cardzero-cap rnsd rns-web >/dev/null 2>&1
+    sudo systemctl restart cardzero-cap
+    sudo systemctl restart rnsd      # a running rns-web is PartOf=rnsd and restarts with it
+    sudo systemctl start rns-web
+    for i in $(seq 1 60); do
+        "$VENV/bin/rnstatus" 2>/dev/null | grep -q "SX126xInterface" && systemctl is-active -q rns-web && break
+        sleep 2
+    done
 else
-    sudo systemctl disable rns-web >/dev/null 2>&1   # started on demand by LXMF Chat
+    # LXMF Chat starts rns-web, which pulls in rnsd + cardzero-cap (Requires=),
+    # and stops all three when it quits. Nothing runs at boot: the LoRa cap is
+    # free for M5's own LoRa/GPS apps (they can't share the SX1262 with rnsd).
+    sudo systemctl disable cardzero-cap rnsd rns-web >/dev/null 2>&1
+    sudo systemctl stop rns-web rnsd cardzero-cap
 fi
-sudo systemctl restart cardzero-cap
-sudo systemctl restart rnsd          # a running rns-web is PartOf=rnsd and restarts with it
-[ "$WEB_BOOT" = 1 ] && sudo systemctl start rns-web
-for i in $(seq 1 60); do
-    "$VENV/bin/rnstatus" 2>/dev/null | grep -q "SX126xInterface" \
-        && { [ "$WEB_BOOT" = 0 ] || systemctl is-active -q rns-web; } && break
-    sleep 2
-done
 
 say "Status"
-"$VENV/bin/rnstatus" 2>/dev/null | sed -n '/SX126xInterface/,/Traffic/p' || true
-systemctl is-active cardzero-cap rnsd rns-web | paste -sd' ' | sed 's/^/services: /'
+# rnstatus only while rnsd runs: with no rnsd it would become the shared
+# instance itself and open the LoRa radio.
+systemctl is-active -q rnsd && { "$VENV/bin/rnstatus" 2>/dev/null | sed -n '/SX126xInterface/,/Traffic/p' || true; }
+echo "services: $(systemctl is-active cardzero-cap rnsd rns-web | paste -sd' ' || true)"   # is-active exits 3 when stopped
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
 if [ "$WEB_BOOT" = 1 ]; then
-    echo "rns-web:    starts at boot"
+    echo "Reticulum:  cardzero-cap, rnsd, rns-web start at boot"
 else
-    echo "rns-web:    starts when you open 'LXMF Chat' (radio silent until then;"
-    echo "            'sudo systemctl stop rns-web' makes it silent again)"
+    echo "Reticulum:  starts when you open 'LXMF Chat' (cap + rnsd + rns-web) and"
+    echo "            stops when you quit it (Esc twice): radio off, LoRa cap free."
+    echo "            Don't run M5's LoRa/GPS apps while LXMF Chat is open."
 fi
-echo "Chat page:  http://${IP:-<cardputer-ip>}:8082"
+echo "Chat page:  http://${IP:-<cardputer-ip>}:8082 (while Reticulum runs)"
 [ "$LCD" = 1 ] && echo "LCD:        open 'LXMF Chat' in the launcher menu"
 echo "Logs:       journalctl -u rnsd -u rns-web -f     (Reticulum log: ~/.reticulum/logfile)"

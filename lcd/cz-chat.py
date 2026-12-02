@@ -361,7 +361,7 @@ class App:
         """rns-web does not start at boot (radio silence until this app is opened).
         Start it via the sudoers rule installed by install.sh (exactly this command)."""
         self.last_start = now()
-        self.st.web_note = "Starting rns-web (radio goes live)…"
+        self.st.web_note = "Starting Reticulum (radio goes live)…"
         self.mark()
         try:
             p = await asyncio.create_subprocess_exec(
@@ -387,21 +387,23 @@ class App:
             pass
 
     async def stop_web(self):
-        """Quitting the app = radio silence: stop rns-web (it announces, answers
-        pings and sends receipts; rnsd alone transmits nothing with transport off).
+        """Quitting the app = radio off AND LoRa cap released: stop rns-web, rnsd
+        and cardzero-cap (cap 5 V off). rnsd holds the SX1262's GPIO lines, so
+        M5's LoRa/GPS apps can only use the cap when it is stopped.
         Allowed by the sudoers rule installed by install.sh."""
-        self.show("Stopping rns-web (radio off)…", YELLOW)
+        self.show("Stopping Reticulum (radio off)…", YELLOW)
         try:
             p = await asyncio.create_subprocess_exec(
-                "sudo", "-n", "/usr/bin/systemctl", "stop", "rns-web.service",
+                "sudo", "-n", "/usr/bin/systemctl", "stop",
+                "rns-web.service", "rnsd.service", "cardzero-cap.service",
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             rc = await asyncio.wait_for(p.wait(), 20)
         except Exception:
             rc = -1
         if rc == 0:
-            self.show("Radio off (rns-web stopped)", GREEN)
+            self.show("Radio off - LoRa cap free", GREEN)
         else:
-            self.show("Could not stop rns-web!", RED)
+            self.show("Could not stop Reticulum!", RED)
         await asyncio.sleep(1.5)
 
     async def ws_loop(self):

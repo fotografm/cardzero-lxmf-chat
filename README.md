@@ -118,39 +118,47 @@ The installer:
 6. installs rns-web in `~/rns-web/` with your display name;
 7. installs the LCD app (`~/cardzero-lcd/`, `/usr/local/bin/cz-chat`, a launcher
    entry and an icon) and restarts the M5 launcher so "LXMF Chat" appears;
-8. enables `cardzero-cap` and `rnsd` at boot (rns-web only with
-   `--web-at-boot`, see below), starts them, and prints the radio status.
+8. by default enables **nothing** at boot (see "LXMF Chat owns the radio"
+   below) and leaves the stack stopped; with `--web-at-boot` it enables and
+   starts `cardzero-cap`, `rnsd` and `rns-web` and prints the radio status.
 
 Running it again is safe. Program files are replaced, but configs, identities
 and messages are kept. Options: `--name NAME` sets the LXMF display name
 (default `cardputer`); `--no-lcd` installs the web page only (and implies
-`--web-at-boot`); `--web-at-boot` starts rns-web at boot as before.
+`--web-at-boot`); `--web-at-boot` runs the whole stack from boot.
 
-**Radio silence until you open the chat (default).** At boot only
-`cardzero-cap` and `rnsd` start. rnsd just listens: transport is off and it
-has nothing of its own to announce, so **nothing is transmitted** (checked:
-the interface's TX counter stays at 0 B). rns-web, which announces you about
-5 s after it starts and then every 15 minutes, starts when you open
-**LXMF Chat**: the app can't reach it, runs the allowed `sudo` command, shows
-"Starting rns-web (radio goes live)…" and connects 10–20 s later. Leaving the
-**quitting** the app (Esc twice on the node list) **stops rns-web again**: the
-screen shows "Radio off (rns-web stopped)" and the Cardputer is silent — no
-announces, no answer to pings or path requests (checked: TX counter unchanged
-while ct155 pinged it). The web page on :8082 is only available while the app
-has rns-web running. Manually: `sudo systemctl start|stop rns-web`. Until rns-web has been
-started, the web page on :8082 is not available and the node list starts empty.
-Once live, you are reachable: incoming messages get delivery receipts and
-pings get answered.
+**LXMF Chat owns the radio (default).** Nothing Reticulum-related runs at
+boot: the cap's 5 V is off and the SX1262 and its GPIO lines are free, as on a
+stock CardputerZero.
+- **Open LXMF Chat:** it can't reach rns-web, so it runs the allowed `sudo`
+  command `systemctl start --no-block rns-web.service`. rns-web `Requires=`
+  rnsd, which `Requires=` cardzero-cap, so systemd powers the cap, starts rnsd
+  and then rns-web. The app shows "Starting Reticulum (radio goes live)…" and
+  connects after 15–25 s. rns-web announces you ~5 s after it starts and then
+  every 15 minutes; you are reachable (receipts, pings, path replies).
+- **Quit LXMF Chat (Esc twice):** it runs `systemctl stop rns-web.service
+  rnsd.service cardzero-cap.service` and shows "Radio off - LoRa cap free".
+  Nothing transmits any more (checked: no answer to a ping from another node,
+  TX counter unchanged), the cap is unpowered, and the radio is free for other
+  apps.
+- **M5's own LoRa and GPS apps** use the same SX1262 and cap. They work when
+  LXMF Chat is closed; **don't run them while LXMF Chat is open** (they and
+  rnsd fight over the radio's GPIO lines: "Device or resource busy"). The
+  built-in LoRa app needs **v1.0.4 or newer** (see Troubleshooting).
+- The web page on :8082 only exists while LXMF Chat has Reticulum running.
+- **Don't run `rnstatus` (or any RNS tool) while rnsd is stopped:** with no
+  rnsd it becomes the shared instance itself and opens the radio. Use
+  `systemctl is-active rnsd` instead.
 
 **3. Check:**
 
 ```sh
-~/rns-venv/bin/rnstatus           # SX126xInterface[Cap LoRa-1262]  Status: Up
-systemctl status rnsd rns-web    # rns-web: inactive until LXMF Chat starts it
+systemctl is-active cardzero-cap rnsd rns-web   # all inactive until LXMF Chat runs
 ```
 
-Open **LXMF Chat** (or `sudo systemctl start rns-web`), then
-`http://<cardputer-ip>:8082` in a browser. Other nodes appear as their
+Open **LXMF Chat**, then (while it runs) `~/rns-venv/bin/rnstatus` shows
+`SX126xInterface[Cap LoRa-1262] Status: Up`, and the chat page is at
+`http://<cardputer-ip>:8082`. Other nodes appear as their
 announces arrive, typically within 15–60 minutes. Press **Announce Now** so
 others see you straight away.
 
@@ -188,13 +196,12 @@ Now** announces this node. The page reloads itself when rns-web restarts.
 
 ### LCD — "LXMF Chat" in the launcher menu
 
-Opening it starts rns-web if it isn't running (see "Radio silence" in
-section 2), so this is the moment the Cardputer starts transmitting.
-Quitting it (Esc twice) stops rns-web: radio silent again.
+Opening it starts Reticulum (cap power, rnsd, rns-web) and quitting it
+(Esc twice) stops all three: see "LXMF Chat owns the radio" in section 2.
 
 | Screen | Keys |
 |---|---|
-| **Nodes** | **F** up, **X** down (also **Fn+F / Fn+X**), **Enter** open chat, **P** or **Tab** ping, **A** announce, **Esc twice** (within 2 s) quit + stop rns-web (radio off) |
+| **Nodes** | **F** up, **X** down (also **Fn+F / Fn+X**), **Enter** open chat, **P** or **Tab** ping, **A** announce, **Esc twice** (within 2 s) quit + stop Reticulum (radio off, cap free) |
 | **Chat** | type, **Enter** send, **Backspace** delete, **Tab** ping, **Fn+F / Fn+X** scroll, **Esc** back to the node list |
 | **Ping** | **Enter** ping again, **Esc** close |
 
@@ -343,8 +350,9 @@ Created at run time and never touched by the installer: `~/.reticulum/storage/`
 | `SX126xInterface … not detected` / no RX | Cap not powered or antenna switch off: `systemctl status cardzero-cap`. Check `cat /sys/class/leds/ext_5v_out/brightness` = 1 and `i2cget -y 1 0x43 0x05` = 0x01. Power off before fitting the cap. |
 | Radio starts but never transmits or receives | TCXO voltage. Keep `dio3_tcxo_voltage = 1.8`. |
 | `Device or resource busy` on GPIO7 | `pin_cs` must be `-1`. The kernel owns GPIO7 as SPI CE1 (patched interface). |
+| M5's LoRa app sends nothing, says "PI4IO write fail" / "POL write fail" | Two causes: (1) LXMF Chat (rnsd) was holding the radio — quit LXMF Chat first; (2) the image's built-in LoRa app **1.0.1** fails to set up the cap's antenna-switch chip. Install M5's **v1.0.4** from github.com/CardputerZero/Cap-LoRa-1262/releases (`sudo apt install ./m5cardputerzero-cap-lora-1262_1.0.4_m5stack1_arm64.deb`), then pick region EU_868 (869.525 MHz, 125 kHz, SF12, sync 0x34 — not compatible with Reticulum). |
 | LXMF Chat says "Can't start rns-web (sudo rule missing?)" | `/etc/sudoers.d/cardzero-rns-web` is missing or doesn't match: re-run `./install.sh`. Check with `sudo -n -l /usr/bin/systemctl start --no-block rns-web.service`. |
-| Web page :8082 not reachable | rns-web starts only when LXMF Chat is opened (default). Open the app, or `sudo systemctl start rns-web`, or install with `--web-at-boot`. |
+| Web page :8082 not reachable | Reticulum only runs while LXMF Chat is open (default). Open the app, or install with `--web-at-boot`. |
 | rnsd running but the radio never opens | Another RNS program grabbed the shared instance while rnsd was starting. The rnsd unit now checks that it owns `@rns/default` and restarts otherwise. rns-web waits for rnsd. |
 | Other nodes shown by hash, or by a number (e.g. "68"), instead of their name | Announce names come in two formats: LXMF sends a msgpack list (LXMF ≥ 1.3 adds trailing data); NomadNet nodes and old LXMF send plain text. rns-web reads msgpack only when the first byte is a list marker (0x90–0x9f) and then only the first object; everything else is text. Before this fix, Ding's NomadNet node "Ding loramesh.org delivery stats" appeared as "68" ("D" = 0x44 = msgpack integer 68). Propagation nodes announce `[enabled, timebase, ..., {1: name}]`: the name is in the metadata map under integer key 1, and msgpack refuses integer map keys unless `strict_map_key=False` (otherwise the raw bytes were shown, e.g. garbage before "Ding loramesh.org propagation"). Conversations whose sender wasn't in the announce list when a message arrived (e.g. right after an rns-web restart) take the name from Reticulum's stored announce data (`known_name()`); message times stay the sender's own, so a node with a wrong clock shows up as such. |
 | Ping says "unknown destination type" | MeshChat nodes also announce a `call.audio` destination under the same name. rns-web now lists only chat-capable destinations, prefers the LXMF address, and Ping falls back to the node's LXMF address. |

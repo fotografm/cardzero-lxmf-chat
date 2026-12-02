@@ -1,4 +1,5 @@
-# cardzero: the LCD chat app (cz-chat) may start and stop rns-web without a
-# password: opening the app starts it (radio live), quitting stops it (radio
-# silent). Exactly these two commands; nothing else is allowed. Installed by install.sh.
-@USER@ ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block rns-web.service, /usr/bin/systemctl stop rns-web.service
+# cardzero: the LCD chat app (cz-chat) owns the LoRa cap only while it is open.
+# Opening it starts rns-web (which pulls in rnsd + cardzero-cap: radio live);
+# quitting stops all three (cap power off, radio + GPIO lines free for M5's
+# LoRa/GPS apps). Exactly these two commands; nothing else. Installed by install.sh.
+@USER@ ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block rns-web.service, /usr/bin/systemctl stop rns-web.service rnsd.service cardzero-cap.service
